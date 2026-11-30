@@ -257,6 +257,43 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   });
   const [isTourOpen, setIsTourOpen] = useState<boolean>(false);
 
+  // Sync Web state with Shared Backend API (enables simultaneous Web + Native Android operation)
+  const syncFromBackend = async () => {
+    try {
+      const res = await fetch('/api/bootstrap', {
+        headers: { 'X-Client-Platform': 'web-react' },
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (Array.isArray(data.users) && data.users.length > 0) {
+        setUserList(data.users);
+        setCurrentUser(prev => {
+          if (!prev) return prev;
+          const refreshed = data.users.find((u: UserProfile) => u.id === prev.id || u.username === prev.username);
+          return refreshed || prev;
+        });
+      }
+      if (Array.isArray(data.pevs) && data.pevs.length > 0) setPevs(data.pevs);
+      if (Array.isArray(data.history)) setHistory(data.history);
+      if (Array.isArray(data.rewards) && data.rewards.length > 0) setRewards(data.rewards);
+      if (Array.isArray(data.wallpapers) && data.wallpapers.length > 0) setAllWallpapers(data.wallpapers);
+      if (Array.isArray(data.quotes) && data.quotes.length > 0) setAllQuotes(data.quotes);
+    } catch {
+      // Offline / dev boot tolerance: retain current state silently
+    }
+  };
+
+  useEffect(() => {
+    syncFromBackend();
+    const interval = setInterval(syncFromBackend, 15000);
+    const onFocus = () => syncFromBackend();
+    window.addEventListener('focus', onFocus);
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, []);
+
   const startTour = () => {
     setIsTourOpen(true);
     sound.playSuccess(accessibility.soundEnabled);
@@ -361,7 +398,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return true;
     }
 
-    // Fallback: create session user
+    // Fallback + sync to shared backend
     const newUser: UserProfile = {
       id: 'usr-' + Date.now(),
       name: username,
@@ -369,8 +406,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       email: `${username.toLowerCase()}@ecoacess.am`,
       colorBlindnessType: accessibility.colorBlindnessType,
       ecoPoints: 100,
-      level: 'Iniciante Consciente',
+      level: 'Cidadão Consciente',
       role: 'user',
+      accountType: 'individual',
       createdAt: new Date().toISOString().split('T')[0],
       isBlocked: false,
     };
@@ -378,6 +416,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setCurrentUser(newUser);
     setCurrentScreen('home');
     sound.playSuccess(accessibility.soundEnabled);
+
+    fetch('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Client-Platform': 'web-react' },
+      body: JSON.stringify({ username }),
+    })
+      .then(r => r.ok ? r.json() : null)
+      .then(data => {
+        if (data?.user) {
+          setCurrentUser(data.user);
+          syncFromBackend();
+        }
+      })
+      .catch(() => {});
+
     return true;
   };
 
@@ -419,6 +472,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setAccessibility(prev => ({ ...prev, colorBlindnessType: colorType }));
     setCurrentScreen('home');
     sound.playSuccess(accessibility.soundEnabled);
+
+    // Sync registration to shared backend so Android sees the same account immediately
+    fetch('/api/auth/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Client-Platform': 'web-react' },
+      body: JSON.stringify({
+        name,
+        email,
+        username,
+        colorBlindnessType: colorType,
+        accountType,
+        guardianName: options?.guardianName,
+        guardianEmail: options?.guardianEmail,
+      }),
+    })
+      .then(r => r.ok ? r.json() : null)
+      .then(data => {
+        if (data?.user) {
+          setCurrentUser(data.user);
+          syncFromBackend();
+        }
+      })
+      .catch(() => {});
+
     // Start guided tour for new user
     setTimeout(() => {
       setIsTourOpen(true);
@@ -428,6 +505,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const addHistoryItem = (item: WasteIdentificationResult) => {
     setHistory(prev => [item, ...prev]);
     // Reward points to active user
+    const activeUserId = currentUser?.id;
     if (currentUser) {
       const newPoints = currentUser.ecoPoints + item.ecoPoints;
       let newLevel = currentUser.level;
@@ -439,6 +517,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setCurrentUser(updatedUser);
       setUserList(prev => prev.map(u => u.id === updatedUser.id ? updatedUser : u));
     }
+
+    fetch('/api/history', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Client-Platform': 'web-react' },
+      body: JSON.stringify({ item, userId: activeUserId }),
+    })
+      .then(r => r.ok ? r.json() : null)
+      .then(data => {
+        if (data?.user) {
+          setCurrentUser(data.user);
+          setUserList(prev => prev.map(u => u.id === data.user.id ? data.user : u));
+        }
+      })
+      .catch(() => {});
   };
 
   const redeemReward = (rewardId: string): boolean => {
@@ -454,6 +546,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setUserList(prev => prev.map(u => u.id === updatedUser.id ? updatedUser : u));
     sound.playSuccess(accessibility.soundEnabled);
     triggerVibration([60, 40, 80], accessibility.vibrationEnabled);
+
+    fetch('/api/rewards/redeem', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Client-Platform': 'web-react' },
+      body: JSON.stringify({ userId: currentUser.id, rewardId }),
+    }).catch(() => {});
+
     return true;
   };
 
@@ -465,16 +564,31 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
     setPevs(prev => [...prev, newPev]);
     sound.playSuccess(accessibility.soundEnabled);
+
+    fetch('/api/pevs', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Client-Platform': 'web-react' },
+      body: JSON.stringify(newPev),
+    }).catch(() => {});
   };
 
   const updatePev = (id: string, pevData: Partial<PEVLocation>) => {
     setPevs(prev => prev.map(p => p.id === id ? { ...p, ...pevData } : p));
     sound.playClick(accessibility.soundEnabled);
+    fetch(`/api/pevs/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', 'X-Client-Platform': 'web-react' },
+      body: JSON.stringify(pevData),
+    }).catch(() => {});
   };
 
   const deletePev = (id: string) => {
     setPevs(prev => prev.filter(p => p.id !== id));
     sound.playClick(accessibility.soundEnabled);
+    fetch(`/api/pevs/${id}`, {
+      method: 'DELETE',
+      headers: { 'X-Client-Platform': 'web-react' },
+    }).catch(() => {});
   };
 
   const addQuote = (quoteData: Omit<MotivationalQuote, 'id'>) => {
@@ -484,14 +598,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
     setAllQuotes(prev => [...prev, newQuote]);
     sound.playSuccess(accessibility.soundEnabled);
+    fetch('/api/admin/quotes', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Client-Platform': 'web-react' },
+      body: JSON.stringify(quoteData),
+    }).catch(() => {});
   };
 
   const toggleQuoteActive = (id: string) => {
     setAllQuotes(prev => prev.map(q => q.id === id ? { ...q, active: !q.active } : q));
+    fetch(`/api/admin/quotes/${id}/toggle`, { method: 'PATCH' }).catch(() => {});
   };
 
   const deleteQuote = (id: string) => {
     setAllQuotes(prev => prev.filter(q => q.id !== id));
+    fetch(`/api/admin/quotes/${id}`, { method: 'DELETE' }).catch(() => {});
   };
 
   const addWallpaper = (wpData: Omit<DailyWallpaper, 'id'>) => {
@@ -501,22 +622,31 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
     setAllWallpapers(prev => [...prev, newWp]);
     sound.playSuccess(accessibility.soundEnabled);
+    fetch('/api/admin/wallpapers', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Client-Platform': 'web-react' },
+      body: JSON.stringify(wpData),
+    }).catch(() => {});
   };
 
   const toggleWallpaperActive = (id: string) => {
     setAllWallpapers(prev => prev.map(w => w.id === id ? { ...w, active: !w.active } : w));
+    fetch(`/api/admin/wallpapers/${id}/toggle`, { method: 'PATCH' }).catch(() => {});
   };
 
   const deleteWallpaper = (id: string) => {
     setAllWallpapers(prev => prev.filter(w => w.id !== id));
+    fetch(`/api/admin/wallpapers/${id}`, { method: 'DELETE' }).catch(() => {});
   };
 
   const toggleUserBlocked = (id: string) => {
     setUserList(prev => prev.map(u => u.id === id ? { ...u, isBlocked: !u.isBlocked } : u));
+    fetch(`/api/users/${id}/block`, { method: 'PATCH' }).catch(() => {});
   };
 
   const deleteUser = (id: string) => {
     setUserList(prev => prev.filter(u => u.id !== id));
+    fetch(`/api/users/${id}`, { method: 'DELETE' }).catch(() => {});
   };
 
   return (

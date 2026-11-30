@@ -245,8 +245,9 @@ export const LoginScreen: React.FC = () => {
       </main>
 
       {/* Footer info */}
-      <footer className="relative z-10 w-full px-6 py-4 text-center text-[11px] text-stone-400 bg-black/50 border-t border-white/10">
-        <p>Projeto EcoAcess Manaus · Protanopia · Deuteranopia · Tritanopia · Inclusão na Amazônia</p>
+      <footer className="relative z-10 w-full px-6 py-4 text-center text-xs text-stone-400 bg-stone-950/90 border-t border-stone-800 backdrop-blur-sm space-y-1">
+        <p className="font-bold text-stone-200">Desenvolvido por Jota Marks Soluções</p>
+        <p className="text-[11px] text-stone-400">Projeto EcoAcess Manaus · Inclusão Sensorial na Amazônia</p>
       </footer>
 
       {/* Pre-login Accessibility Sheet / Modal */}

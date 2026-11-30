@@ -283,15 +283,18 @@ export const DesktopAuthView: React.FC<DesktopAuthViewProps> = ({
         </div>
 
         {/* Footer info */}
-        <div className="relative z-10 flex items-center justify-between text-xs text-stone-500 font-mono">
+        <div className="relative z-10 flex items-center justify-between text-xs text-stone-400 font-mono border-t border-stone-800/60 pt-4">
           <span>{currentDayTheme.wallpaper.title} · Manaus, AM</span>
-          <button
-            onClick={handleSpeakTheme}
-            className="flex items-center gap-1.5 text-emerald-400 hover:text-emerald-300 transition"
-          >
-            <Volume2 className="w-4 h-4" />
-            <span>Ouvir Mensagem</span>
-          </button>
+          <div className="flex items-center gap-4">
+            <span className="text-stone-300 font-sans font-semibold text-xs">Desenvolvido por Jota Marks Soluções</span>
+            <button
+              onClick={handleSpeakTheme}
+              className="flex items-center gap-1.5 text-emerald-400 hover:text-emerald-300 transition font-mono"
+            >
+              <Volume2 className="w-4 h-4" />
+              <span>Ouvir Mensagem</span>
+            </button>
+          </div>
         </div>
       </div>
 
@@ -824,6 +827,12 @@ export const DesktopAuthView: React.FC<DesktopAuthViewProps> = ({
           )}
 
         </div>
+
+        {/* Standardized footer for Desktop Authentication screen */}
+        <footer className="w-full pt-4 mt-6 border-t border-stone-800/60 text-center text-xs text-stone-400 space-y-1">
+          <p className="font-bold text-stone-200">Desenvolvido por Jota Marks Soluções</p>
+          <p className="text-[11px] text-stone-500 font-mono">Projeto EcoAcess Manaus · Inclusão Sensorial na Amazônia</p>
+        </footer>
       </div>
 
     </div>

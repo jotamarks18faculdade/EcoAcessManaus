@@ -402,6 +402,12 @@ export const RegisterScreen: React.FC = () => {
             {accountType === 'individual' ? 'CRIAR CONTA INDIVIDUAL E ENTRAR (+150 PTS)' : 'CONCLUIR CADASTRO FAMILIAR (+150 PTS)'}
           </button>
         </form>
+
+        {/* Standardized footer */}
+        <footer className="mt-6 pt-4 border-t border-stone-800 text-center text-xs text-stone-400 space-y-1">
+          <p className="font-bold text-stone-200">Desenvolvido por Jota Marks Soluções</p>
+          <p className="text-[11px] text-stone-500">Projeto EcoAcess Manaus · Inclusão Sensorial na Amazônia</p>
+        </footer>
       </div>
     </div>
   );

@@ -1,0 +1,4 @@
+-keepattributes Signature
+-keepattributes *Annotation*
+-keep class com.jotamarks.ecoacessmanaus.domain.model.** { *; }
+-keepclassmembers class com.jotamarks.ecoacessmanaus.domain.model.** { *; }

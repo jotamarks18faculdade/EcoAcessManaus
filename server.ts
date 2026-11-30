@@ -3,6 +3,20 @@ import dotenv from 'dotenv';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
+import {
+  WASTE_CATEGORIES_INFO,
+  MANAUS_GRAPH_NODES,
+  MANAUS_GRAPH_EDGES,
+  calculateShortestPath,
+} from './server/domain.ts';
+import {
+  getDb,
+  persistDb,
+  loginOrFindUser,
+  registerNewUser,
+  recordHistoryItem,
+  redeemUserReward,
+} from './server/store.ts';
 
 dotenv.config();
 
@@ -28,16 +42,264 @@ function getPort(): number {
 const PORT = getPort();
 const app = express();
 
-// High limit for base64 camera photos
+// CORS middleware so native Android devices/emulators and Web clients coexist smoothly
+app.use('/api', (req, res, next) => {
+  res.header('Access-Control-Allow-Origin', '*');
+  res.header('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
+  res.header('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Client-Platform');
+  if (req.method === 'OPTIONS') {
+    return res.sendStatus(204);
+  }
+  next();
+});
+
+// High limit for base64 camera photos from Web & Android CameraX
 app.use(express.json({ limit: '25mb' }));
 
 // Health check endpoint
 app.get('/api/health', (req, res) => {
+  const db = getDb();
   res.json({
     status: 'ok',
     hasApiKey: Boolean(process.env.GEMINI_API_KEY),
+    clientsSupported: ['web-react', 'android-kotlin-sdk'],
+    updatedAt: db.updatedAt,
     time: new Date().toISOString()
   });
+});
+
+// Unified Bootstrap Endpoint for both Web and Android
+app.get('/api/bootstrap', (req, res) => {
+  const db = getDb();
+  res.json({
+    users: db.users,
+    pevs: db.pevs,
+    history: db.history,
+    rewards: db.rewards,
+    wallpapers: db.wallpapers,
+    quotes: db.quotes,
+    wasteCategories: WASTE_CATEGORIES_INFO,
+    graphNodes: MANAUS_GRAPH_NODES,
+    graphEdges: MANAUS_GRAPH_EDGES,
+    updatedAt: db.updatedAt,
+  });
+});
+
+// Shared Auth: Login
+app.post('/api/auth/login', (req, res) => {
+  const { username } = req.body || {};
+  if (!username || typeof username !== 'string' || !username.trim()) {
+    return res.status(400).json({ error: 'Informe o usuário ou e-mail.' });
+  }
+  const result = loginOrFindUser(username);
+  if (result.blocked) {
+    return res.status(403).json({ error: 'Usuário bloqueado pela administração.', blocked: true });
+  }
+  return res.json({ user: result.user });
+});
+
+// Shared Auth: Register (Individual or Family)
+app.post('/api/auth/register', (req, res) => {
+  const result = registerNewUser(req.body || {});
+  if (result.error) {
+    return res.status(400).json({ error: result.error });
+  }
+  return res.status(201).json({ user: result.user });
+});
+
+// Users & Admin User Management
+app.get('/api/users', (req, res) => {
+  res.json({ users: getDb().users });
+});
+
+app.patch('/api/users/:id/block', (req, res) => {
+  const db = getDb();
+  let updated = null;
+  db.users = db.users.map(u => {
+    if (u.id === req.params.id) {
+      updated = { ...u, isBlocked: !u.isBlocked };
+      return updated;
+    }
+    return u;
+  });
+  if (!updated) return res.status(404).json({ error: 'Usuário não encontrado.' });
+  persistDb(db);
+  return res.json({ user: updated });
+});
+
+app.delete('/api/users/:id', (req, res) => {
+  const db = getDb();
+  const before = db.users.length;
+  db.users = db.users.filter(u => u.id !== req.params.id);
+  if (db.users.length === before) return res.status(404).json({ error: 'Usuário não encontrado.' });
+  persistDb(db);
+  return res.json({ deleted: true });
+});
+
+// PEVs CRUD
+app.get('/api/pevs', (req, res) => {
+  res.json({ pevs: getDb().pevs });
+});
+
+app.post('/api/pevs', (req, res) => {
+  const db = getDb();
+  const pevData = req.body || {};
+  if (!pevData.name || !pevData.neighborhood) {
+    return res.status(400).json({ error: 'Nome e bairro do PEV são obrigatórios.' });
+  }
+  const newPev = {
+    ...pevData,
+    id: pevData.id || 'pev-' + Date.now(),
+    coordinates: pevData.coordinates || { lat: -3.119, lng: -60.0217, x: 500, y: 500 },
+    acceptedCategories: Array.isArray(pevData.acceptedCategories) ? pevData.acceptedCategories : ['plastic', 'paper'],
+  };
+  db.pevs.push(newPev);
+  persistDb(db);
+  return res.status(201).json({ pev: newPev });
+});
+
+app.patch('/api/pevs/:id', (req, res) => {
+  const db = getDb();
+  let updated = null;
+  db.pevs = db.pevs.map(p => {
+    if (p.id === req.params.id) {
+      updated = { ...p, ...req.body, id: p.id };
+      return updated;
+    }
+    return p;
+  });
+  if (!updated) return res.status(404).json({ error: 'PEV não encontrado.' });
+  persistDb(db);
+  return res.json({ pev: updated });
+});
+
+app.delete('/api/pevs/:id', (req, res) => {
+  const db = getDb();
+  db.pevs = db.pevs.filter(p => p.id !== req.params.id);
+  persistDb(db);
+  return res.json({ deleted: true });
+});
+
+// Waste History & EcoPoints Progression
+app.get('/api/history', (req, res) => {
+  res.json({ history: getDb().history });
+});
+
+app.post('/api/history', (req, res) => {
+  const { item, userId } = req.body || {};
+  if (!item || !item.name || !item.category) {
+    return res.status(400).json({ error: 'Dados da identificação inválidos.' });
+  }
+  const result = recordHistoryItem(item, userId);
+  return res.status(201).json(result);
+});
+
+// Rewards & Redemption
+app.get('/api/rewards', (req, res) => {
+  res.json({ rewards: getDb().rewards });
+});
+
+app.post('/api/rewards/redeem', (req, res) => {
+  const { userId, rewardId } = req.body || {};
+  if (!userId || !rewardId) {
+    return res.status(400).json({ error: 'userId e rewardId são obrigatórios.' });
+  }
+  const result = redeemUserReward(userId, rewardId);
+  if (!result.success) {
+    return res.status(400).json({ error: result.error });
+  }
+  return res.json(result);
+});
+
+// Shared Graph Routing API (Dijkstra & A* over Manaus urban graph)
+app.get('/api/routes/shortest-path', (req, res) => {
+  const from = String(req.query.from || 'adrianopolis');
+  const to = String(req.query.to || 'bilhares');
+  const algorithm = req.query.algorithm === 'dijkstra' ? 'dijkstra' : 'astar';
+  const route = calculateShortestPath(from, to, algorithm);
+  if (!route) {
+    return res.status(404).json({ error: 'Rota não encontrada entre os nós selecionados.' });
+  }
+  return res.json({ route, algorithm });
+});
+
+// Admin Quotes & Wallpapers
+app.post('/api/admin/quotes', (req, res) => {
+  const db = getDb();
+  const q = req.body || {};
+  if (!q.text) return res.status(400).json({ error: 'Texto da frase é obrigatório.' });
+  const newQuote = {
+    id: 'quote-' + Date.now(),
+    text: q.text,
+    authorOrContext: q.authorOrContext || 'EcoAcess Manaus',
+    theme: q.theme || 'manaus',
+    active: q.active !== undefined ? Boolean(q.active) : true,
+  };
+  db.quotes.push(newQuote);
+  persistDb(db);
+  return res.status(201).json({ quote: newQuote });
+});
+
+app.patch('/api/admin/quotes/:id/toggle', (req, res) => {
+  const db = getDb();
+  let updated = null;
+  db.quotes = db.quotes.map(q => {
+    if (q.id === req.params.id) {
+      updated = { ...q, active: !q.active };
+      return updated;
+    }
+    return q;
+  });
+  if (!updated) return res.status(404).json({ error: 'Frase não encontrada.' });
+  persistDb(db);
+  return res.json({ quote: updated });
+});
+
+app.delete('/api/admin/quotes/:id', (req, res) => {
+  const db = getDb();
+  db.quotes = db.quotes.filter(q => q.id !== req.params.id);
+  persistDb(db);
+  return res.json({ deleted: true });
+});
+
+app.post('/api/admin/wallpapers', (req, res) => {
+  const db = getDb();
+  const wp = req.body || {};
+  if (!wp.title || !wp.imageUrl) return res.status(400).json({ error: 'Título e URL da imagem são obrigatórios.' });
+  const newWp = {
+    id: 'wall-' + Date.now(),
+    title: wp.title,
+    description: wp.description || '',
+    imageUrl: wp.imageUrl,
+    themeTag: wp.themeTag || 'Manaus Sustentável',
+    photographerOrSource: wp.photographerOrSource || 'EcoAcess Manaus',
+    active: wp.active !== undefined ? Boolean(wp.active) : true,
+  };
+  db.wallpapers.push(newWp);
+  persistDb(db);
+  return res.status(201).json({ wallpaper: newWp });
+});
+
+app.patch('/api/admin/wallpapers/:id/toggle', (req, res) => {
+  const db = getDb();
+  let updated = null;
+  db.wallpapers = db.wallpapers.map(w => {
+    if (w.id === req.params.id) {
+      updated = { ...w, active: !w.active };
+      return updated;
+    }
+    return w;
+  });
+  if (!updated) return res.status(404).json({ error: 'Imagem não encontrada.' });
+  persistDb(db);
+  return res.json({ wallpaper: updated });
+});
+
+app.delete('/api/admin/wallpapers/:id', (req, res) => {
+  const db = getDb();
+  db.wallpapers = db.wallpapers.filter(w => w.id !== req.params.id);
+  persistDb(db);
+  return res.json({ deleted: true });
 });
 
 // Real Waste classification endpoint via Gemini 3.8 Flash
